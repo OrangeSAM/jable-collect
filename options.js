@@ -506,6 +506,19 @@ class OptionsManager {
     }).join('');
 
     this.videoListEl.querySelectorAll('.video-card').forEach(card => {
+      // 封面加载失败时用番号占位，避免破图
+      const thumb = card.querySelector('.video-thumb');
+      const img = thumb?.querySelector('img');
+      if (img) {
+        img.addEventListener('error', () => {
+          if (!img.isConnected) return;
+          const placeholder = document.createElement('div');
+          placeholder.className = 'thumb-fallback';
+          placeholder.textContent = card.querySelector('.video-id-tag')?.textContent || '无封面';
+          img.replaceWith(placeholder);
+        }, { once: true });
+      }
+
       const preview = card.querySelector('video');
       if (preview) {
         card.addEventListener('mouseenter', () => {
@@ -561,6 +574,7 @@ class OptionsManager {
   async setSite(site) {
     if (!site || site === this.activeSite) return;
     this.activeSite = site;
+    clearTimeout(this.searchDebounceTimer);
     this.sourceFilter = 'all';
     this.searchKeyword = '';
     this.searchInputEl.value = '';
@@ -750,8 +764,13 @@ class OptionsManager {
       if (btn) this.setSourceFilter(btn.dataset.source);
     });
 
+    // 搜索防抖：大数据量（数千条）下避免每次击键全量过滤+重排
     this.searchInputEl.addEventListener('input', (event) => {
-      this.setSearch(event.target.value);
+      clearTimeout(this.searchDebounceTimer);
+      const value = event.target.value;
+      this.searchDebounceTimer = setTimeout(() => {
+        this.setSearch(value);
+      }, 200);
     });
 
     this.sortSelectEl.addEventListener('change', (event) => {
