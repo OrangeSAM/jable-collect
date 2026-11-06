@@ -1,10 +1,18 @@
 # Jable Collect 技术架构文档
 
-> 更新时间：2026-03-30
+> 更新时间：2026-11-08（过夜进化任务校准至代码实测状态）
 
 ## 概述
 
-Jable Collect 是一个 Chrome MV3 扩展，支持从 Jable.tv 和 MissAV.ws 抓取、整理和浏览收藏视频。数据存储采用 **IndexedDB** 实现本地持久化，支持收藏页和"稍后观看"两个来源的数据合并。
+Jable Collect 是一个 Chrome MV3 扩展，支持从 Jable.tv 和 MissAV（ws / ai / live 三域名）抓取、整理和浏览收藏视频。数据存储采用 **IndexedDB** 实现本地持久化，支持：
+
+- Jable 收藏页与「稍后观看」两个来源的合并
+- MissAV 双轮快照全量对账（官网为唯一事实源，原子替换）与增量同步
+- Jable 双向同步（详情页实时收藏、管理页远程取消）
+- 跨站合并视图（同番号合并展示，纯读层）
+- 同步历史面板（最近 20 条，含失败留痕）
+
+数据全部保存在本地，不向任何服务器上报（统计上报已于 2026-11-07 移除）。
 
 ---
 
@@ -18,15 +26,14 @@ Jable Collect 是一个 Chrome MV3 扩展，支持从 Jable.tv 和 MissAV.ws 抓
 | IndexedDB | 容量大，支持索引和事务 | API 较复杂 |
 | JSON 文件导出 | 便携，易于备份 | 无法增量同步，不支持筛选 |
 
-当前采用 **IndexedDB** 作为主存储，JSON 导入/导出作为辅助功能。
+当前采用 **IndexedDB** 作为主存储，JSON 导入/导出作为辅助功能（导入经 `shared-utils.js` 白名单校验）。
 
 ### 数据库 schema
 
 ```
 数据库名: jable_collect
-版本: 2
-仓库: videos
-主键: url (视频详情页 URL)
+版本: 5（DB_VERSION = 5，background.js）
+仓库: jable_videos（keyPath: videoId） + missav_videos（keyPath: url）
 ```
 
 **字段定义：**
@@ -132,10 +139,16 @@ Jable Collect 是一个 Chrome MV3 扩展，支持从 Jable.tv 和 MissAV.ws 抓
 
 | 文件 | 职责 |
 |------|------|
-| `content.js` | 页面解析、自动翻页、与 background 通信 |
-| `background.js` | IndexedDB 操作、消息路由、跨上下文通信 |
-| `options.js` | 选项页 UI、筛选/排序/搜索逻辑 |
-| `popup.html/js` | 快速操作弹窗 |
+| `background.js` | IndexedDB 操作、消息路由、MissAV 远程取消/对账、同步历史 |
+| `content.js` | Jable 页面解析、全量/增量同步、与 background 通信 |
+| `content-jable-detail.js` + `-hook.js` | Jable 详情页实时收藏同步（页面注入 hook） |
+| `content-missav.js` | MissAV /saved 解析、双轮快照安全同步、增量同步 |
+| `content-missav-detail.js` + `-hook.js` | MissAV 详情页实时收藏/取消（Axios postMessage 桥） |
+| `missav-shared.js` | MissAV URL 规范化、番号提取、分页解析（浏览器 + Node 测试共用） |
+| `shared-utils.js` | escapeHtml、导入白名单校验、跨站合并、增量扫描、历史条目（共用纯函数） |
+| `sync-status-ui.js` | 收藏页同步状态面板（textContent 渲染） |
+| `options.js` | 管理页 UI、站点/来源筛选、跨站合并视图、导入导出 |
+| `popup.html/js` | 快捷面板：统计、同步入口、最近同步状态与历史 |
 
 ---
 
@@ -176,7 +189,7 @@ Jable Collect 是一个 Chrome MV3 扩展，支持从 Jable.tv 和 MissAV.ws 抓
 │  │                   background.js                      │   │
 │  │  - 消息路由（onMessage handler）                       │   │
 │  │  - IndexedDB 读写（saveVideos / getAllVideos 等）      │   │
-│  │  - Amplitude 统计事件上报                              │   │
+│  │  - MissAV 远程取消/对账、同步历史                       │   │
 │  └──────────────────────────────────────────────────────┘   │
 │                                                             │
 │  ┌──────────────────────────────────────────────────────┐   │
@@ -231,7 +244,7 @@ fetchAllFavoriteVideos(pageType)
                     → parseJableDomData(html)
 
   每条视频结构:
-  { url, videoId, title, coverUrl, previewUrl, order, pageType }
+  { url, videoId, title, imgSrc, preview, coverImg, numericId, pageType }
 
   全部页面完成后:
   └── chrome.runtime.sendMessage({ action: 'syncFavorites', videos, pageType, site: 'jable' })
@@ -254,11 +267,17 @@ fetchAllMissavFavorites()
 
 | action | 调用函数 | 说明 |
 |--------|----------|------|
-| `getVideoStats` | `getVideoStats(site)` | 返回总数、收藏数、稍后观看数、最后同步时间 |
-| `getAllVideos` | `getAllVideos(site)` | 返回该站点全部视频 |
+| `getVideoStats` | `getVideoStats(site)` | 返回总数、收藏数、稍后观看数 |
+| `getAllVideos` | `getAllVideos(site)` / `getAllVideosMerged()` | `site: 'all'` 返回跨站合并视图，否则返回单站全部视频 |
+| `getKnownIdentities` | `getKnownIdentities(site)` | 增量同步用：本地已收藏番号与规范化 URL 集合 |
 | `saveVideos` | `saveVideos(videos, pageType, site)` | 批量写入/更新 IndexedDB |
-| `syncFavorites` | `saveVideos(...)` + `trackEvent(...)` | content script 专用，额外上报统计 |
-| `deleteVideo` | `deleteVideo(url, site)` | 删除单条记录 |
+| `syncFavorites` | `saveVideos(...)` + `appendSyncHistory(...)` | content script 同步入库，成功/失败均写同步历史 |
+| `replaceMissavFavorites` | `replaceMissavFavorites(videos)` | MissAV 全量对账：先收集校验、后原子替换，写同步历史 |
+| `applyMissavVerifiedState` | 详情页实时收藏/取消的本地落地 | MissAV 详情页确认后的新增/删除 |
+| `removeVideoSource` / `removeJableVideoSourceRemotely` | Jable 来源移除（远程优先） | 管理页 Jable 删除路径 |
+| `removeMissavFavoriteRemotely` | MissAV 远程取消 + 本地删除 | 管理页 MissAV 删除路径 |
+| `saveVideoSource` | `saveVideoSource(video, pageType, site)` | 详情页/单条写入 |
+| `deleteVideo` | `deleteVideo(url, site)` | 删除单条记录（MissAV 身份） |
 | `clearAllVideos` | `clearAllVideos(site)` | 清空整个 store |
 | `trackEvent` | `trackEvent(eventName, props)` | 上报 Amplitude 事件 |
 
@@ -298,48 +317,76 @@ DOMContentLoaded
 
 ## 数据库结构（IndexedDB）
 
-数据库名：`jable_collect`，版本：3
+数据库名：`jable_collect`，版本：5
 
-### Jable store（`videos`）
+### Jable store（`jable_videos`，keyPath: `videoId`）
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
-| `url` | string (keyPath) | 视频页 URL，唯一主键 |
-| `videoId` | string | 番号，如 `IPX-123` |
+| `videoId` | string (keyPath) | 番号（URL slug 大写），唯一主键 |
+| `url` | string | 视频页 URL（有唯一索引） |
 | `title` | string | 视频标题 |
-| `coverUrl` | string | 封面图地址 |
-| `previewUrl` | string | 预览动图地址 |
-| `order` | number | 原始排序号 |
-| `pageType` | string | `favorites` 或 `watchLater` |
+| `imgSrc` | string | 封面图地址 |
+| `coverImg` | string | 由 preview 推导的封面原图地址 |
+| `preview` | string | 预览动图地址 |
+| `numericId` | string | Jable 内部纯数字 ID（从 preview 提取） |
+| `favOrder` | number | 收藏列表原始顺序 |
+| `watchLaterOrder` | number | 稍后观看列表原始顺序 |
 | `inFavorites` | boolean | 是否在收藏列表 |
 | `inWatchLater` | boolean | 是否在稍后观看列表 |
-| `syncedAt` | number | 最后同步时间戳 |
+| `pageType` / `addedTime` / `syncedAt` | mixed | 来源与时间标记 |
 
-### MissAV store（`missav_videos`）
+索引：`url`(unique)、`inFavorites`、`inWatchLater`、`favOrder`、`watchLaterOrder`、`coverImg`
+
+### MissAV store（`missav_videos`，keyPath: `url`）
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
-| `url` | string (keyPath) | 视频页 URL，唯一主键 |
-| `videoId` | string | 番号 |
-| `title` | string | 视频标题 |
-| `detailTitle` | string | 详情页标题（更完整） |
-| `coverUrl` | string | 封面图地址 |
-| `previewUrl` | string | 预览动图地址 |
-| `order` | number | 原始排序号 |
+| `url` | string (keyPath) | 详情页规范化 URL，唯一主键 |
+| `videoId` | string | 番号（`missav-shared.js` 从 URL 提取） |
+| `title` / `detailTitle` | string | 标题（detailTitle 更完整） |
+| `imgSrc` / `imgDataSrc` | string | 封面图地址（可能为懒加载占位） |
+| `preview` | string | 预览动图地址 |
+| `duration` | string | 时长文本 |
+| `order` | number | 官网收藏原始顺序 |
 | `pageType` | string | 固定为 `favorites` |
-| `syncedAt` | number | 最后同步时间戳 |
+| `site` / `from` | string | 来源标记（固定 `missav`） |
+
+索引：`videoId`、`detailTitle`、`order`
+
+> 已知债务：MissAV 字段存在冗余（imgSrc/imgDataSrc 同值、title/detailTitle 并存），TODO 已记录，待数据模型 v6 统一。
 
 ---
 
-## 统计事件（Amplitude）
+## 跨站合并视图（2026-11-07 新增）
 
-| 事件名 | 触发时机 | 主要属性 |
-|--------|----------|----------|
-| `sync_completed` | background 处理 syncFavorites 后 | `site`, `synced_count`, `total_count` |
-| `data_exported` | options 页导出 | `site`, `count` |
-| `data_imported` | options 页导入 | `site`, `count` |
+`getAllVideosMerged()`（background.js）并行读取双 store，经 `SharedUtils.mergeCrossSiteVideos`（shared-utils.js，纯函数）以**大写 videoId 为身份**合并：
 
-设备 ID 首次使用时通过 `crypto.randomUUID()` 生成，持久化存储在 `chrome.storage.local`。
+- 标题/封面/预览在两站记录间择优（`pickLongest` 等）
+- `primaryUrl` 优先 MissAV（影片身份锚点），`jableUrl` / `missavUrl` 分别保留
+- `sources` / `inJableFavorites` / `inJableWatchLater` / `inMissav` 驱动合并视图徽章与按钮
+- 纯读层实现，不修改任何 store 数据，无迁移风险
+
+管理页通过 `getAllVideos` 消息传 `site: 'all'` 获取合并结果；合并视图下导出/导入/清空禁用（站点级工具）。
+
+## 增量同步（2026-11-07 新增）
+
+- `getKnownIdentities`：返回本地已收藏番号（大写）与规范化 URL 集合
+- `SharedUtils.scanIncremental`（纯函数）：逐页抓取，**连续 2 页全部已收藏即提前停止**；空页不累计连续计数
+- Jable（content.js）与 MissAV（content-missav.js）页面均提供「⚡ 增量同步」按钮，只 upsert 不删除
+- MissAV 的删除只能通过「安全同步」（双轮快照校验 + `replaceMissavFavorites` 原子替换）完成
+
+## 同步历史（2026-11-07 新增）
+
+- background 在 `syncFavorites` / `replaceMissavFavorites` 成功与失败时写入 `chrome.storage.local.syncHistory`（`SharedUtils.appendSyncHistoryEntry`，保留 20 条）
+- Popup「最近同步」区展示最近 5 条（状态标记、站点、结果、时间）
+- 失败同样留痕，便于排查登录失效、网络错误等问题
+
+---
+
+## 统计上报（已移除）
+
+2026-11-07 起扩展不含任何遥测：曾硬编码 Amplitude API Key 并从源码直报，存在密钥泄露与伪造事件风险，已全部摘除。数据仅保存在本地 IndexedDB。
 
 ---
 
@@ -348,13 +395,17 @@ DOMContentLoaded
 ```
 popup.js
   ├── chrome.runtime.sendMessage → background.js  (getVideoStats)
-  └── chrome.tabs.sendMessage    → content script (triggerSyncFromPopup)
+  ├── chrome.tabs.sendMessage    → content script (triggerSyncFromPopup)
+  └── chrome.storage.local       (lastSyncStatus / syncHistory 直读)
 
 content.js / content-missav.js
-  └── chrome.runtime.sendMessage → background.js  (syncFavorites)
+  └── chrome.runtime.sendMessage → background.js  (syncFavorites / getKnownIdentities /
+                                                    replaceMissavFavorites)
 
 options.js
   └── chrome.runtime.sendMessage → background.js  (getAllVideos / saveVideos /
                                                     deleteVideo / clearAllVideos /
-                                                    trackEvent)
+                                                    removeJableVideoSourceRemotely /
+                                                    removeMissavFavoriteRemotely)
+```
 ```

@@ -71,11 +71,13 @@ English version [*click here*](https://github.com/OrangeSAM/jable-collect/blob/m
 
 ```
 ├── manifest.json        # 插件配置（Manifest V3）
-├── background.js        # Service Worker，负责 IndexedDB 读写
-├── content.js           # Jable.tv 页面内容脚本
-├── content-missav.js    # MissAV 页面内容脚本
+├── background.js        # Service Worker，负责 IndexedDB 读写与消息路由
+├── content.js           # Jable.tv 页面内容脚本（全量/增量同步）
+├── content-missav.js    # MissAV 页面内容脚本（安全同步/增量同步）
+├── missav-shared.js     # MissAV URL/番号解析共享模块
+├── shared-utils.js      # 转义、导入校验、跨站合并等共享纯函数
 ├── popup.html / popup.js    # 弹窗快捷面板
-└── options.html / options.js  # 收藏管理页
+└── options.html / options.js  # 收藏管理页（含跨站合并视图）
 ```
 
 ---
