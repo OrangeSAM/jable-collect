@@ -14,6 +14,7 @@ FILES=(
   content.js
   content-missav.js
   missav-shared.js
+  shared-utils.js
   content-missav-detail.js
   content-missav-detail-hook.js
   content-jable-detail.js

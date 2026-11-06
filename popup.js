@@ -347,10 +347,16 @@ class PopupManager {
       this.isSyncing = false;
       this.renderPageContext();
       this.syncStatusEl.className = 'status-row';
-      this.syncStatusEl.innerHTML = `
-        <div class="status-main">无法触发同步</div>
-        <div class="status-meta">${error.message}</div>
-      `;
+      this.syncStatusEl.replaceChildren();
+      [
+        ['status-main', '无法触发同步'],
+        ['status-meta', error.message]
+      ].forEach(([className, text]) => {
+        const row = document.createElement('div');
+        row.className = className;
+        row.textContent = text;
+        this.syncStatusEl.appendChild(row);
+      });
       this.statusDotEl.className = 'status-dot error';
     }
   }

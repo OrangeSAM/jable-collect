@@ -1,3 +1,5 @@
+const SharedUtils = globalThis.SharedUtils;
+
 function getSiteLabel(site = 'jable') {
   return site === 'missav' ? 'MissAV' : 'Jable';
 }
@@ -123,7 +125,7 @@ class OptionsManager {
             <path d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
           </svg>
           <h3>加载失败</h3>
-          <p>${error.message}</p>
+          <p>${SharedUtils.escapeHtml(error.message)}</p>
         </div>
       `;
     }
@@ -311,6 +313,7 @@ class OptionsManager {
     }
 
     const disableAll = this.isVideoRemovalPending(url);
+    const safeUrl = SharedUtils.escapeHtml(url);
     return `
       <div class="video-actions">
         ${actions.map(pageType => {
@@ -318,7 +321,7 @@ class OptionsManager {
           return `
             <button
               class="video-remove-btn${pending ? ' pending' : ''}"
-              data-url="${url}"
+              data-url="${safeUrl}"
               data-page-type="${pageType}"
               ${disableAll ? 'disabled' : ''}
             >
@@ -333,11 +336,12 @@ class OptionsManager {
   renderMissavRemovalActions(video) {
     if (this.activeSite !== 'missav' || !video.url) return '';
     const pending = this.isRemovalPending(video.url, 'favorites');
+    const safeUrl = SharedUtils.escapeHtml(video.url);
     return `
       <div class="video-actions">
         <button
           class="video-remove-btn${pending ? ' pending' : ''}"
-          data-url="${video.url}"
+          data-url="${safeUrl}"
           data-page-type="favorites"
           data-site="missav"
           ${pending ? 'disabled' : ''}
@@ -382,23 +386,19 @@ class OptionsManager {
 
     this.videoListEl.innerHTML = videos.map(video => {
       const source = this.getSourceInfo(video);
+      const coverSrc = video.imgDataSrc || video.imgSrc || '';
+      const cardTitle = video.title || video.detailTitle || '';
       return `
-        <div class="video-card" data-url="${video.url}">
+        <div class="video-card" data-url="${SharedUtils.escapeHtml(video.url)}">
           <div class="video-thumb">
-            <img src="${
-              // TODO: MissAV 旧数据 imgSrc 可能是懒加载占位图，imgDataSrc 才是真实地址，待字段对齐后可删除 imgDataSrc 兼容
-              video.imgDataSrc || video.imgSrc || ''
-            }" alt="${video.videoId || ''}" loading="lazy">
-            ${video.preview ? `<video class="video-preview" src="${video.preview}" muted loop preload="none"></video>` : ''}
+            <img src="${SharedUtils.escapeHtml(coverSrc)}" alt="${SharedUtils.escapeHtml(video.videoId || '')}" loading="lazy">
+            ${video.preview ? `<video class="video-preview" src="${SharedUtils.escapeHtml(video.preview)}" muted loop preload="none"></video>` : ''}
           </div>
           <div class="video-content">
-          <div class="video-title" title="${video.title || video.detailTitle || ''}">${
-            // TODO: MissAV 旧数据用 detailTitle，待字段对齐后可删除 detailTitle 兼容
-            video.title || video.detailTitle || '无标题'
-          }</div>
+          <div class="video-title" title="${SharedUtils.escapeHtml(cardTitle)}">${SharedUtils.escapeHtml(cardTitle || '无标题')}</div>
             <div class="video-meta">
               <div class="video-tags">
-                <span class="video-id-tag">${video.videoId || '未知'}</span>
+                <span class="video-id-tag">${SharedUtils.escapeHtml(video.videoId || '未知')}</span>
                 <span class="video-source-badge ${source.className}">${source.label}</span>
               </div>
             </div>
@@ -582,16 +582,18 @@ class OptionsManager {
 
     try {
       const text = await file.text();
-      const videos = JSON.parse(text);
+      const parsed = JSON.parse(text);
+      const { videos, rejectedCount } = SharedUtils.sanitizeImportedVideos(parsed, { site: this.activeSite });
 
-      if (!Array.isArray(videos)) {
-        throw new Error('数据格式不正确');
+      if (!videos.length) {
+        throw new Error('没有可导入的有效记录');
       }
 
-      if (confirm(`将导入 ${videos.length} 条 ${getSiteLabel(this.activeSite)} 数据，确定继续吗？`)) {
+      const rejectedNote = rejectedCount > 0 ? `，跳过 ${rejectedCount} 条无效记录` : '';
+      if (confirm(`将导入 ${videos.length} 条 ${getSiteLabel(this.activeSite)} 数据${rejectedNote}，确定继续吗？`)) {
         await importVideosToDB(videos, this.activeSite);
         await this.loadVideos();
-        this.showToast(`成功导入 ${videos.length} 条数据`, 'success');
+        this.showToast(`成功导入 ${videos.length} 条数据${rejectedNote}`, 'success');
         chrome.runtime.sendMessage({ action: 'trackEvent', eventName: 'data_imported', properties: { site: this.activeSite, count: videos.length } });
       }
     } catch (error) {
