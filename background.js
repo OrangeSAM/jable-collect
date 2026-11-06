@@ -547,6 +547,24 @@ async function getVideoCount(site = DEFAULT_SITE) {
   return countFromStore(database, getStoreName(site));
 }
 
+// 增量同步用：返回本地已知的番号与规范化链接集合
+async function getKnownIdentities(site = DEFAULT_SITE) {
+  const normalizedSite = normalizeSite(site);
+  const videos = await getAllVideos(normalizedSite);
+  const ids = new Set();
+  const urls = new Set();
+
+  videos.forEach((video) => {
+    if (video.videoId) ids.add(String(video.videoId).toUpperCase());
+    const normalizedUrl = normalizedSite === 'missav'
+      ? Missav.normalizeMissavUrl(video.url)
+      : normalizeJableUrl(video.url);
+    if (normalizedUrl) urls.add(normalizedUrl);
+  });
+
+  return { ids: [...ids], urls: [...urls] };
+}
+
 async function getVideoStats(site = DEFAULT_SITE) {
   const normalizedSite = normalizeSite(site);
   const videos = await getAllVideos(normalizedSite);
@@ -1025,6 +1043,12 @@ async function handleMessage(request, sender, sendResponse) {
           ? await getAllVideosMerged()
           : await getAllVideos(request.site);
         sendResponse({ success: true, videos });
+        break;
+      }
+
+      case 'getKnownIdentities': {
+        const known = await getKnownIdentities(request.site);
+        sendResponse({ success: true, ...known });
         break;
       }
 

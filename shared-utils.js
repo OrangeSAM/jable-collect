@@ -160,7 +160,43 @@
     return result;
   }
 
-  const api = { escapeHtml, sanitizeImportedVideos, sanitizeVideoRecord, mergeCrossSiteVideos, pickLongest };
+  // 增量同步扫描：逐页抓取，连续 stopAfter 页「全部已见」即提前停止。
+  // fetchPage(page) 返回该页视频数组；isKnown(video) 判断是否已在本地。
+  // 纯控制流，便于单元测试；抓取与保存由调用方注入。
+  async function scanIncremental({ totalPage, fetchPage, isKnown, stopAfter = 2, onPage }) {
+    const collected = [];
+    let consecutiveKnown = 0;
+    let scannedPages = 0;
+
+    for (let page = 1; page <= totalPage; page++) {
+      const videos = await fetchPage(page);
+      scannedPages = page;
+      collected.push(...videos);
+      if (typeof onPage === 'function') onPage(page, totalPage, collected.length);
+
+      if (Array.isArray(videos) && videos.length > 0 && videos.every(isKnown)) {
+        consecutiveKnown += 1;
+        if (consecutiveKnown >= stopAfter) break;
+      } else {
+        consecutiveKnown = 0;
+      }
+    }
+
+    return {
+      videos: collected,
+      scannedPages,
+      stoppedEarly: scannedPages < totalPage
+    };
+  }
+
+  const api = {
+    escapeHtml,
+    sanitizeImportedVideos,
+    sanitizeVideoRecord,
+    mergeCrossSiteVideos,
+    pickLongest,
+    scanIncremental
+  };
   root.SharedUtils = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -37,80 +37,48 @@ function getTotalPage() {
   console.log('无法识别分页，默认 totalPage = 1');
 }
 
-// jable 影片收藏
-let favVideoData = [];
-function getJableFavVideo(page) {
-  return fetch("https://jable.tv/my/favourites/videos/?mode=async&function=get_block&block_id=list_videos_my_favourite_videos&fav_type=0&playlist_id=0&sort_by=&from_my_fav_videos=" + page + "&_=" + Date.now(), {
+// 共享分页抓取：返回解析后的视频数组（不写全局数组，供增量与全量复用）
+async function fetchJablePage(page) {
+  const favType = isWatchLaterPage ? 1 : 0;
+  const path = isWatchLaterPage ? 'videos-watch-later' : 'videos';
+  const response = await fetch(`https://jable.tv/my/favourites/${path}/?mode=async&function=get_block&block_id=list_videos_my_favourite_videos&fav_type=${favType}&playlist_id=0&sort_by=&from_my_fav_videos=${page}&_=${Date.now()}`, {
     "headers": {
       "accept": "*/*",
       "accept-language": "zh-CN,zh;q=0.9,zh-TW;q=0.8",
-      "cache-control": "no-cache",
-      "pragma": "no-cache",
-      "priority": "u=1, i",
-      "sec-ch-ua": "\"Google Chrome\";v=\"141\", \"Not?A_Brand\";v=\"8\", \"Chromium\";v=\"141\"",
-      "sec-ch-ua-arch": "\"x86\"",
-      "sec-ch-ua-bitness": "\"64\"",
-      "sec-ch-ua-full-version": "\"141.0.7390.123\"",
-      "sec-ch-ua-full-version-list": "\"Google Chrome\";v=\"141.0.7390.123\", \"Not?A_Brand\";v=\"8.0.0.0\", \"Chromium\";v=\"141.0.7390.123\"",
-      "sec-ch-ua-mobile": "?0",
-      "sec-ch-ua-model": "\"\"",
-      "sec-ch-ua-platform": "\"Windows\"",
-      "sec-ch-ua-platform-version": "\"19.0.0\"",
-      "sec-fetch-dest": "empty",
-      "sec-fetch-mode": "cors",
-      "sec-fetch-site": "same-origin",
       "x-requested-with": "XMLHttpRequest"
     },
-    "referrer": "https://jable.tv/my/favourites/videos/",
-    "body": null,
     "method": "GET",
     "mode": "cors",
     "credentials": "include"
-  })
-    .then(response => {
-      if (response.status === 401 || response.status === 403) {
-        throw new Error(`第 ${page} 页需要重新登录 Jable，登录后再试`);
-      }
-      if (response.status === 429) {
-        throw new Error(`第 ${page} 页请求过于频繁，请稍候几分钟再试`);
-      }
-      if (!response.ok) throw new Error(`请求第 ${page} 页失败：${response.status}`);
-      return response.text();
-    })
-    .then(html => {
-      const data = parseJableDomData(html);
-      favVideoData.push(...data);
-      console.log(`第${page}页收藏数据获取完成，共${data.length}条`);
-    });
+  });
+
+  if (response.status === 401 || response.status === 403) {
+    throw new Error(`第 ${page} 页需要重新登录 Jable，登录后再试`);
+  }
+  if (response.status === 429) {
+    throw new Error(`第 ${page} 页请求过于频繁，请稍候几分钟再试`);
+  }
+  if (!response.ok) throw new Error(`请求第 ${page} 页失败：${response.status}`);
+  const html = await response.text();
+  return parseJableDomData(html);
+}
+
+// jable 影片收藏
+let favVideoData = [];
+function getJableFavVideo(page) {
+  return fetchJablePage(page).then(data => {
+    favVideoData.push(...data);
+    console.log(`第${page}页收藏数据获取完成，共${data.length}条`);
+  });
 }
 
 // jable 稍后观看
 let laterData = [];
 function getJableWatchLater(page) {
-  return fetch("https://jable.tv/my/favourites/videos-watch-later/?mode=async&function=get_block&block_id=list_videos_my_favourite_videos&fav_type=1&playlist_id=0&sort_by=&from_my_fav_videos=" + page + "&_=" + Date.now(), {
-    "headers": {
-      "accept": "*/*",
-      "accept-language": "zh-CN,zh;q=0.9",
-      "x-requested-with": "XMLHttpRequest"
-    },
-    "method": "GET",
-    "credentials": "include"
-  })
-    .then(response => {
-      if (response.status === 401 || response.status === 403) {
-        throw new Error(`第 ${page} 页需要重新登录 Jable，登录后再试`);
-      }
-      if (response.status === 429) {
-        throw new Error(`第 ${page} 页请求过于频繁，请稍候几分钟再试`);
-      }
-      if (!response.ok) throw new Error(`请求第 ${page} 页失败：${response.status}`);
-      return response.text();
-    })
-    .then(html => {
-      const data = parseJableDomData(html);
-      laterData.push(...data);
-      console.log(`第${page}页稍后观看数据获取完成，共${data.length}条`);
-    });
+  return fetchJablePage(page).then(data => {
+    laterData.push(...data);
+    console.log(`第${page}页稍后观看数据获取完成，共${data.length}条`);
+  });
 }
 
 // 解析 DOM 数据
@@ -164,6 +132,8 @@ function deriveCoverImgFromPreview(previewUrl) {
 const isWatchLaterPage = window.location.pathname.includes('watch-later');
 const pageType = isWatchLaterPage ? '稍后观看' : '收藏';
 const pageTypeKey = isWatchLaterPage ? 'watchLater' : 'favorites';
+const INCREMENTAL_BUTTON_ID = 'fetch-fav-incremental-btn';
+const Utils = globalThis.SharedUtils;
 let syncStatusPanel = null;
 let activeSyncStartedAt = null;
 
@@ -275,11 +245,32 @@ function createFetchButton() {
 
   button.addEventListener('click', handleFetchClick);
 
+  const incrementalButton = document.createElement('button');
+  incrementalButton.id = INCREMENTAL_BUTTON_ID;
+  incrementalButton.textContent = '⚡ 增量获取（快）';
+  incrementalButton.title = '从第 1 页开始抓取，连续 2 页全部已收藏即停止。只新增/更新，不删除本地记录。官网深处新增的收藏请用完整获取。';
+  incrementalButton.style.cssText = `
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 14px;
+    background: rgba(232, 93, 4, 0.12);
+    color: #e85d04;
+    border: 1px solid rgba(232, 93, 4, 0.45);
+    border-radius: 20px;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 500;
+    margin-bottom: 8px;
+  `;
+  incrementalButton.addEventListener('click', handleIncrementalClick);
+
   // 插入到 profile-nav 区域内
   const profileNav = document.querySelector('.profile-nav');
   if (profileNav) {
     const container = document.createElement('div');
     container.style.cssText = 'display:inline-flex;flex-direction:column;align-items:flex-start;margin-left:12px;vertical-align:top;';
+    container.appendChild(incrementalButton);
     container.appendChild(button);
     if (globalThis.SyncStatusUI) {
       syncStatusPanel = globalThis.SyncStatusUI.createPanel({
@@ -294,6 +285,7 @@ function createFetchButton() {
   } else {
     const container = document.createElement('div');
     container.style.cssText = 'position:fixed;top:80px;right:20px;z-index:9999;display:flex;flex-direction:column;align-items:flex-end;';
+    container.appendChild(incrementalButton);
     container.appendChild(button);
     if (globalThis.SyncStatusUI) {
       syncStatusPanel = globalThis.SyncStatusUI.createPanel({
@@ -416,6 +408,94 @@ async function fetchAllFavoriteVideos() {
     console.error(`获取${pageType}数据失败:`, error);
     throw error;
   }
+}
+
+// 增量获取：从第 1 页开始，连续 2 页全部已收藏即停止；只 upsert，不删除本地记录
+async function fetchIncrementalFavorites() {
+  const knownResponse = await sendToBackground('getKnownIdentities', { site: 'jable' });
+  const knownIds = new Set((knownResponse.ids || []).map((id) => String(id).toUpperCase()));
+
+  const updateProgress = (page, total, collected) => {
+    const button = document.getElementById(INCREMENTAL_BUTTON_ID);
+    if (button) button.textContent = `⚡ 增量中 ${page}/${total}`;
+    setSyncStatus({
+      state: 'running',
+      startedAt: activeSyncStartedAt,
+      progress: { page, total },
+      message: `增量同步 Jable ${pageType}，已扫描 ${page}/${total} 页，收集 ${collected} 条`
+    });
+  };
+
+  getTotalPage();
+  if (!totalPage || totalPage < 1) totalPage = 1;
+
+  const result = await Utils.scanIncremental({
+    totalPage,
+    fetchPage: async (page) => {
+      const data = await fetchJablePage(page);
+      console.log(`⚡ 第${page}页增量获取 ${data.length} 条`);
+      return data;
+    },
+    isKnown: (video) => Boolean(video.videoId && knownIds.has(String(video.videoId).toUpperCase())),
+    onPage: updateProgress
+  });
+
+  const savedCount = await saveVideosToDB(result.videos);
+  return {
+    savedCount,
+    scannedPages: result.scannedPages,
+    totalPage,
+    stoppedEarly: result.stoppedEarly
+  };
+}
+
+// 处理增量按钮点击
+async function handleIncrementalClick() {
+  const button = document.getElementById(INCREMENTAL_BUTTON_ID);
+  if (!button || button.disabled) return;
+
+  button.disabled = true;
+  button.textContent = '⏳ 增量同步中...';
+  button.style.background = 'rgba(108, 117, 125, 0.2)';
+  activeSyncStartedAt = Date.now();
+  setSyncStatus({
+    state: 'running',
+    startedAt: activeSyncStartedAt,
+    message: `正在增量同步${pageType}`
+  });
+
+  try {
+    const result = await fetchIncrementalFavorites();
+    const message = result.stoppedEarly
+      ? `增量完成：扫描 ${result.scannedPages}/${result.totalPage} 页即命中已收藏内容，已更新 ${result.savedCount} 条`
+      : `增量完成：已扫描全部 ${result.totalPage} 页，更新 ${result.savedCount} 条`;
+    setSyncStatus({
+      state: 'success',
+      count: result.savedCount,
+      startedAt: activeSyncStartedAt,
+      completedAt: Date.now(),
+      message
+    });
+    button.textContent = '✅ 增量完成';
+    showNotification(message);
+  } catch (error) {
+    console.error('增量获取失败:', error);
+    setSyncStatus({
+      state: 'error',
+      startedAt: activeSyncStartedAt,
+      completedAt: Date.now(),
+      message: error.message || `增量同步${pageType}失败`
+    });
+    button.textContent = '❌ 增量失败，旧数据已保留';
+    showNotification(error.message || '增量同步失败，旧数据已保留');
+  }
+
+  setTimeout(() => {
+    button.disabled = false;
+    button.textContent = '⚡ 增量获取（快）';
+    button.style.background = 'rgba(232, 93, 4, 0.12)';
+  }, 3000);
+  activeSyncStartedAt = null;
 }
 
 // 显示通知

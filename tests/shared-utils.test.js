@@ -135,3 +135,74 @@ test('mergeCrossSiteVideos 单站记录与无番号 MissAV 记录处理', () => 
 test('mergeCrossSiteVideos 空输入返回空数组', () => {
   assert.deepEqual(Utils.mergeCrossSiteVideos([], []), []);
 });
+
+test('scanIncremental 连续 2 页全部已见即提前停止', async () => {
+  const pages = {
+    1: [{ id: 'A-1' }, { id: 'NEW-1' }],
+    2: [{ id: 'A-2' }],
+    3: [{ id: 'A-3' }],
+    4: [{ id: 'A-4' }]
+  };
+  const known = new Set(['A-1', 'A-2', 'A-3', 'A-4']);
+  const fetched = [];
+  const result = await Utils.scanIncremental({
+    totalPage: 4,
+    fetchPage: async (page) => {
+      fetched.push(page);
+      return pages[page];
+    },
+    isKnown: (video) => known.has(video.id)
+  });
+
+  assert.deepEqual(fetched, [1, 2, 3]);
+  assert.equal(result.stoppedEarly, true);
+  assert.equal(result.scannedPages, 3);
+  assert.equal(result.videos.length, 4);
+});
+
+test('scanIncremental 无新内容时只扫 2 页', async () => {
+  const known = new Set(['A-1']);
+  const fetched = [];
+  const result = await Utils.scanIncremental({
+    totalPage: 10,
+    fetchPage: async (page) => {
+      fetched.push(page);
+      return [{ id: 'A-1' }];
+    },
+    isKnown: (video) => known.has(video.id)
+  });
+
+  assert.deepEqual(fetched, [1, 2]);
+  assert.equal(result.stoppedEarly, true);
+});
+
+test('scanIncremental 全新收藏时扫完全部页', async () => {
+  const known = new Set();
+  const result = await Utils.scanIncremental({
+    totalPage: 3,
+    fetchPage: async (page) => [{ id: `NEW-${page}` }],
+    isKnown: () => false
+  });
+
+  assert.equal(result.scannedPages, 3);
+  assert.equal(result.stoppedEarly, false);
+  assert.equal(result.videos.length, 3);
+});
+
+test('scanIncremental 空页不打断连续已见计数但也不累计', async () => {
+  const known = new Set(['A-1']);
+  const fetched = [];
+  const result = await Utils.scanIncremental({
+    totalPage: 5,
+    fetchPage: async (page) => {
+      fetched.push(page);
+      if (page === 3) return [];
+      return [{ id: 'A-1' }];
+    },
+    isKnown: (video) => known.has(video.id)
+  });
+
+  // 页1已见(1) → 页2已见(2)→停止，到不了空页
+  assert.deepEqual(fetched, [1, 2]);
+  assert.equal(result.stoppedEarly, true);
+});

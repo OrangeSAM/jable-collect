@@ -1,9 +1,11 @@
 const MISSAV_SITE = 'missav';
 const PAGE_TYPE = 'favorites';
 const BUTTON_ID = 'fetch-missav-favorites-btn';
+const INCREMENTAL_BUTTON_ID = 'fetch-missav-incremental-btn';
 const PAGE_DELAY_MS = 350;
 const MAX_RETRIES = 3;
 const Shared = globalThis.MissavShared;
+const Utils = globalThis.SharedUtils;
 let syncStatusPanel = null;
 let activeSyncStartedAt = null;
 
@@ -267,9 +269,17 @@ function createFetchButton() {
   button.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:10px 18px;background:linear-gradient(135deg,#f59e0b 0%,#d97706 100%);color:#111827;border:none;border-radius:999px;cursor:pointer;font-size:13px;font-weight:600;box-shadow:0 6px 18px rgba(217,119,6,.28);';
   button.addEventListener('click', () => handleFetchClick());
 
+  const incrementalButton = document.createElement('button');
+  incrementalButton.id = INCREMENTAL_BUTTON_ID;
+  incrementalButton.textContent = '⚡ 增量同步（快）';
+  incrementalButton.title = '从第 1 页开始抓取，连续 2 页全部已收藏即停止。只新增/更新，不删除本地记录。官网中间新增的收藏请用安全同步。';
+  incrementalButton.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 16px;background:rgba(245,158,11,.14);color:#d97706;border:1px solid rgba(245,158,11,.45);border-radius:999px;cursor:pointer;font-size:12px;font-weight:600;margin-bottom:8px;';
+  incrementalButton.addEventListener('click', () => handleIncrementalClick());
+
   const container = document.createElement('div');
   container.style.cssText = 'display:flex;flex-direction:column;align-items:flex-end;margin:16px 0 20px;';
   container.appendChild(button);
+  container.appendChild(incrementalButton);
   if (globalThis.SyncStatusUI) {
     syncStatusPanel = globalThis.SyncStatusUI.createPanel({
       site: MISSAV_SITE,
@@ -320,6 +330,98 @@ async function fetchAllFavorites() {
 
 function confirmFullSync() {
   return confirm('MissAV 官网将作为唯一准则。只有两轮完整校验一致时，插件才会删除官网已不存在的本地收藏。继续同步吗？');
+}
+
+// 增量同步：从第 1 页开始，连续 2 页全部已收藏即停止；只 upsert，不删除本地记录
+async function fetchIncrementalFavorites() {
+  const button = document.getElementById(INCREMENTAL_BUTTON_ID);
+  const knownResponse = await sendToBackground('getKnownIdentities', { site: MISSAV_SITE });
+  const knownUrls = new Set(knownResponse.urls || []);
+  const knownIds = new Set((knownResponse.ids || []).map((id) => String(id).toUpperCase()));
+
+  const updateProgress = (page, total, collected) => {
+    if (button) button.textContent = `⚡ 增量 ${page}/${total}`;
+    setSyncStatus({
+      state: 'running',
+      startedAt: activeSyncStartedAt,
+      progress: { page, total },
+      message: `增量同步 MissAV 收藏，已扫描 ${page}/${total} 页，收集 ${collected} 条`
+    });
+  };
+
+  const firstPage = await fetchSavedPage(1);
+  const totalPage = firstPage.pagination?.totalPage
+    || (firstPage.pageNumbers.length ? Math.max(...firstPage.pageNumbers) : 1);
+  if (!Number.isInteger(totalPage) || totalPage < 1) throw new Error('无法识别 MissAV 总页数');
+
+  const result = await Utils.scanIncremental({
+    totalPage,
+    fetchPage: async (page) => {
+      if (page === 1) return firstPage.videos;
+      await new Promise((resolve) => setTimeout(resolve, PAGE_DELAY_MS));
+      return (await fetchSavedPage(page)).videos;
+    },
+    isKnown: (video) => {
+      const normalizedUrl = Shared.normalizeMissavUrl(video.url);
+      return (normalizedUrl && knownUrls.has(normalizedUrl))
+        || (video.videoId && knownIds.has(String(video.videoId).toUpperCase()));
+    },
+    onPage: updateProgress
+  });
+
+  const response = await sendToBackground('syncFavorites', {
+    videos: result.videos,
+    pageType: PAGE_TYPE,
+    site: MISSAV_SITE
+  });
+
+  return {
+    count: response.count,
+    scannedPages: result.scannedPages,
+    totalPage,
+    stoppedEarly: result.stoppedEarly
+  };
+}
+
+async function handleIncrementalClick() {
+  const button = document.getElementById(INCREMENTAL_BUTTON_ID);
+  if (!button || button.disabled) return;
+  button.disabled = true;
+  button.textContent = '⏳ 增量同步中...';
+  activeSyncStartedAt = Date.now();
+  setSyncStatus({ state: 'running', startedAt: activeSyncStartedAt, message: '增量同步 MissAV 收藏' });
+
+  try {
+    const result = await fetchIncrementalFavorites();
+    const message = result.stoppedEarly
+      ? `增量完成：扫描 ${result.scannedPages}/${result.totalPage} 页即命中已收藏内容，已更新 ${result.count} 条`
+      : `增量完成：已扫描全部 ${result.totalPage} 页，更新 ${result.count} 条`;
+    setSyncStatus({
+      state: 'success',
+      count: result.count,
+      startedAt: activeSyncStartedAt,
+      completedAt: Date.now(),
+      message
+    });
+    button.textContent = '✅ 增量完成';
+    showNotification(message);
+  } catch (error) {
+    console.error('[missav] 增量同步失败:', error);
+    setSyncStatus({
+      state: 'error',
+      startedAt: activeSyncStartedAt,
+      completedAt: Date.now(),
+      message: error.message || '增量同步失败'
+    });
+    button.textContent = '❌ 增量失败，旧数据已保留';
+    showNotification(error.message || '增量同步失败，旧数据已保留');
+  }
+
+  setTimeout(() => {
+    button.disabled = false;
+    button.textContent = '⚡ 增量同步（快）';
+  }, 3000);
+  activeSyncStartedAt = null;
 }
 
 async function handleFetchClick(confirmed = false) {
