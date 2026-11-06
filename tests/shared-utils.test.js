@@ -85,3 +85,53 @@ test('非对象元素被计为拒绝项', () => {
   assert.equal(result.videos.length, 1);
   assert.equal(result.rejectedCount, 4);
 });
+
+test('mergeCrossSiteVideos 同番号合并且字段择优', () => {
+  const jable = [{
+    videoId: 'CAWD-958',
+    url: 'https://jable.tv/videos/cawd-958/',
+    title: 'Jable 短标题',
+    coverImg: 'https://jable.tv/cover.jpg',
+    inFavorites: true,
+    inWatchLater: false,
+    favOrder: 10
+  }];
+  const missav = [{
+    videoId: 'cawd-958',
+    url: 'https://missav.ai/cn/cawd-958',
+    detailTitle: 'MissAV 更长的详情标题内容',
+    imgDataSrc: 'https://missav.ai/cover.jpg',
+    previewUrl: 'https://missav.ai/preview.mp4',
+    order: 5
+  }];
+
+  const merged = Utils.mergeCrossSiteVideos(jable, missav);
+  assert.equal(merged.length, 1);
+  const record = merged[0];
+  assert.equal(record.videoId, 'CAWD-958');
+  assert.equal(record.title, 'MissAV 更长的详情标题内容');
+  assert.equal(record.coverImg, 'https://missav.ai/cover.jpg');
+  assert.equal(record.previewUrl, 'https://missav.ai/preview.mp4');
+  assert.equal(record.primaryUrl, 'https://missav.ai/cn/cawd-958');
+  assert.equal(record.jableUrl, 'https://jable.tv/videos/cawd-958/');
+  assert.equal(record.inJableFavorites, true);
+  assert.equal(record.inJableWatchLater, false);
+  assert.equal(record.inMissav, true);
+  assert.deepEqual(record.sources, ['jable', 'missav']);
+  assert.equal(record.order, 5);
+});
+
+test('mergeCrossSiteVideos 单站记录与无番号 MissAV 记录处理', () => {
+  const jable = [{ videoId: 'IPX-001', url: 'https://jable.tv/videos/ipx-001/', inFavorites: true, favOrder: 3 }];
+  const missav = [{ url: 'https://missav.ai/cn/odd', videoId: null, title: '无番号' }];
+
+  const merged = Utils.mergeCrossSiteVideos(jable, missav);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].videoId, 'IPX-001');
+  assert.equal(merged[0].inMissav, false);
+  assert.equal(merged[0].primaryUrl, 'https://jable.tv/videos/ipx-001/');
+});
+
+test('mergeCrossSiteVideos 空输入返回空数组', () => {
+  assert.deepEqual(Utils.mergeCrossSiteVideos([], []), []);
+});

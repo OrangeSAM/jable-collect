@@ -111,7 +111,56 @@
     return { videos, rejectedCount };
   }
 
-  const api = { escapeHtml, sanitizeImportedVideos, sanitizeVideoRecord };
+  function pickLongest(...values) {
+    return values.reduce((best, value) => (
+      typeof value === 'string' && value.length > (best ? best.length : -1) ? value : best
+    ), '') || '';
+  }
+
+  // 跨站合并视图：以 videoId（大写）为身份，把 Jable 与 MissAV 记录合并为一条展示记录。
+  // 纯读层操作，不改动任何 store 数据。
+  function mergeCrossSiteVideos(jableVideos = [], missavVideos = []) {
+    const entries = new Map();
+
+    jableVideos.forEach((video) => {
+      if (!video?.videoId) return;
+      entries.set(String(video.videoId).toUpperCase(), { videoId: String(video.videoId).toUpperCase(), jable: video, missav: null });
+    });
+
+    missavVideos.forEach((video) => {
+      const id = String(video?.videoId || '').toUpperCase();
+      if (!id) return;
+      const entry = entries.get(id);
+      if (entry) entry.missav = video;
+      else entries.set(id, { videoId: id, jable: null, missav: video });
+    });
+
+    const result = [];
+    entries.forEach(({ videoId, jable, missav }) => {
+      const orders = [jable?.favOrder, missav?.order]
+        .filter((value) => typeof value === 'number' && Number.isFinite(value));
+
+      result.push({
+        videoId,
+        title: pickLongest(missav?.detailTitle, missav?.title, jable?.title),
+        coverImg: missav?.imgDataSrc || missav?.imgSrc || missav?.coverUrl
+          || jable?.coverImg || jable?.coverUrl || jable?.imgSrc || '',
+        previewUrl: missav?.previewUrl || missav?.preview || jable?.previewUrl || jable?.preview || '',
+        primaryUrl: missav?.url || jable?.url || '',
+        missavUrl: missav?.url || '',
+        jableUrl: jable?.url || '',
+        inJableFavorites: jable?.inFavorites === true,
+        inJableWatchLater: jable?.inWatchLater === true,
+        inMissav: Boolean(missav),
+        sources: [jable ? 'jable' : null, missav ? 'missav' : null].filter(Boolean),
+        order: orders.length ? Math.min(...orders) : 0
+      });
+    });
+
+    return result;
+  }
+
+  const api = { escapeHtml, sanitizeImportedVideos, sanitizeVideoRecord, mergeCrossSiteVideos, pickLongest };
   root.SharedUtils = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

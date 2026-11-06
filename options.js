@@ -1,12 +1,24 @@
 const SharedUtils = globalThis.SharedUtils;
 
 function getSiteLabel(site = 'jable') {
-  return site === 'missav' ? 'MissAV' : 'Jable';
+  if (site === 'missav') return 'MissAV';
+  if (site === 'all') return '全部站点';
+  return 'Jable';
+}
+
+function isMergedView(site) {
+  return site === 'all';
 }
 
 function hasSource(video, source, site = 'jable') {
   if (site === 'missav') {
     return source === 'all' || source === 'favorites';
+  }
+
+  if (site === 'all') {
+    if (source === 'favorites') return video.inJableFavorites || video.inMissav;
+    if (source === 'watchLater') return video.inJableWatchLater;
+    return true;
   }
 
   if (source === 'favorites') return video.inFavorites;
@@ -153,9 +165,20 @@ class OptionsManager {
   }
 
   renderSiteState() {
-    this.totalCountLabelEl.textContent = this.activeSite === 'missav' ? '总收藏' : '总收藏';
-    this.searchInputEl.placeholder = this.activeSite === 'missav' ? '搜索 MissAV 标题或番号...' : '搜索番号或标题...';
+    this.totalCountLabelEl.textContent = '总收藏';
+    const placeholders = {
+      missav: '搜索 MissAV 标题或番号...',
+      all: '搜索跨站番号或标题...',
+      jable: '搜索番号或标题...'
+    };
+    this.searchInputEl.placeholder = placeholders[this.activeSite] || placeholders.jable;
     this.sourceTabsEl.classList.toggle('hidden', this.activeSite === 'missav');
+
+    const dataTools = ['export-data', 'import-data', 'clear-data'];
+    dataTools.forEach((id) => {
+      const button = document.getElementById(id);
+      if (button) button.disabled = isMergedView(this.activeSite);
+    });
 
     this.siteTabsEl.querySelectorAll('.site-tab').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.site === this.activeSite);
@@ -239,6 +262,18 @@ class OptionsManager {
       return { label: 'MissAV', className: 'favorites' };
     }
 
+    if (isMergedView(this.activeSite)) {
+      if (video.inMissav && (video.inJableFavorites || video.inJableWatchLater)) {
+        return { label: '双站', className: 'both' };
+      }
+      if (video.inMissav) return { label: 'MissAV', className: 'favorites' };
+      if (video.inJableFavorites && video.inJableWatchLater) {
+        return { label: '双来源', className: 'both' };
+      }
+      if (video.inJableWatchLater) return { label: '稍后观看', className: 'watch-later' };
+      return { label: '收藏', className: 'favorites' };
+    }
+
     const inFavorites = hasSource(video, 'favorites', this.activeSite);
     const inWatchLater = hasSource(video, 'watchLater', this.activeSite);
 
@@ -254,6 +289,10 @@ class OptionsManager {
   }
 
   getEmptyStateDescription() {
+    if (isMergedView(this.activeSite)) {
+      return '请先到 Jable 或 MissAV 同步收藏数据，同番号会自动合并展示';
+    }
+
     if (this.activeSite === 'missav') {
       return '请到 MissAV 的 /saved 页面同步数据';
     }
@@ -322,6 +361,7 @@ class OptionsManager {
               class="video-remove-btn${pending ? ' pending' : ''}"
               data-url="${safeUrl}"
               data-page-type="${pageType}"
+              data-site="jable"
               ${disableAll ? 'disabled' : ''}
             >
               ${pending ? '删除中...' : this.getSourceActionLabel(pageType)}
@@ -330,6 +370,59 @@ class OptionsManager {
         }).join('')}
       </div>
     `;
+  }
+
+  // 合并视图：按各站实际来源分别渲染 Jable / MissAV 移除按钮
+  renderMergedRemovalActions(video) {
+    const buttons = [];
+
+    if (video.jableUrl && video.inJableFavorites) {
+      const pending = this.isRemovalPending(video.jableUrl, 'favorites');
+      buttons.push(`
+        <button
+          class="video-remove-btn${pending ? ' pending' : ''}"
+          data-url="${SharedUtils.escapeHtml(video.jableUrl)}"
+          data-page-type="favorites"
+          data-site="jable"
+          ${pending ? 'disabled' : ''}
+        >
+          ${pending ? '删除中...' : '删除 Jable 收藏'}
+        </button>
+      `);
+    }
+
+    if (video.jableUrl && video.inJableWatchLater) {
+      const pending = this.isRemovalPending(video.jableUrl, 'watchLater');
+      buttons.push(`
+        <button
+          class="video-remove-btn${pending ? ' pending' : ''}"
+          data-url="${SharedUtils.escapeHtml(video.jableUrl)}"
+          data-page-type="watchLater"
+          data-site="jable"
+          ${pending ? 'disabled' : ''}
+        >
+          ${pending ? '删除中...' : '删除 Jable 稍后观看'}
+        </button>
+      `);
+    }
+
+    if (video.missavUrl && video.inMissav) {
+      const pending = this.isRemovalPending(video.missavUrl, 'favorites');
+      buttons.push(`
+        <button
+          class="video-remove-btn${pending ? ' pending' : ''}"
+          data-url="${SharedUtils.escapeHtml(video.missavUrl)}"
+          data-page-type="favorites"
+          data-site="missav"
+          ${pending ? 'disabled' : ''}
+        >
+          ${pending ? '官网确认中...' : '取消 MissAV 收藏'}
+        </button>
+      `);
+    }
+
+    if (!buttons.length) return '';
+    return `<div class="video-actions">${buttons.join('')}</div>`;
   }
 
   renderMissavRemovalActions(video) {
@@ -352,6 +445,9 @@ class OptionsManager {
   }
 
   renderRemovalActions(video) {
+    if (isMergedView(this.activeSite)) {
+      return this.renderMergedRemovalActions(video);
+    }
     return this.activeSite === 'missav'
       ? this.renderMissavRemovalActions(video)
       : this.renderJableRemovalActions(video);
@@ -385,13 +481,15 @@ class OptionsManager {
 
     this.videoListEl.innerHTML = videos.map(video => {
       const source = this.getSourceInfo(video);
-      const coverSrc = video.imgDataSrc || video.imgSrc || '';
+      const cardUrl = video.primaryUrl || video.url || '';
+      const coverSrc = video.coverImg || video.imgDataSrc || video.imgSrc || '';
       const cardTitle = video.title || video.detailTitle || '';
+      const previewSrc = video.previewUrl || video.preview || '';
       return `
-        <div class="video-card" data-url="${SharedUtils.escapeHtml(video.url)}">
+        <div class="video-card" data-url="${SharedUtils.escapeHtml(cardUrl)}">
           <div class="video-thumb">
             <img src="${SharedUtils.escapeHtml(coverSrc)}" alt="${SharedUtils.escapeHtml(video.videoId || '')}" loading="lazy">
-            ${video.preview ? `<video class="video-preview" src="${SharedUtils.escapeHtml(video.preview)}" muted loop preload="none"></video>` : ''}
+            ${previewSrc ? `<video class="video-preview" src="${SharedUtils.escapeHtml(previewSrc)}" muted loop preload="none"></video>` : ''}
           </div>
           <div class="video-content">
           <div class="video-title" title="${SharedUtils.escapeHtml(cardTitle)}">${SharedUtils.escapeHtml(cardTitle || '无标题')}</div>
@@ -430,7 +528,8 @@ class OptionsManager {
       button.addEventListener('click', (event) => {
         event.preventDefault();
         event.stopPropagation();
-        if (button.dataset.site === 'missav' || this.activeSite === 'missav') {
+        const buttonSite = button.dataset.site || (this.activeSite === 'missav' ? 'missav' : 'jable');
+        if (buttonSite === 'missav') {
           this.removeMissavFavorite(button.dataset.url);
         } else {
           this.removeJableVideoSource(button.dataset.url, button.dataset.pageType);
@@ -480,7 +579,7 @@ class OptionsManager {
   }
 
   async removeJableVideoSource(url, pageType) {
-    if (this.activeSite !== 'jable' || !url || !pageType) {
+    if ((this.activeSite !== 'jable' && !isMergedView(this.activeSite)) || !url || !pageType) {
       return;
     }
 
@@ -506,7 +605,7 @@ class OptionsManager {
   }
 
   async removeMissavFavorite(url) {
-    if (this.activeSite !== 'missav' || !url) return;
+    if ((this.activeSite !== 'missav' && !isMergedView(this.activeSite)) || !url) return;
     const key = this.getRemovalKey(url, 'favorites');
     if (this.pendingRemovals.has(key)) return;
     if (!confirm('将同时从 MissAV 官网取消收藏。官网确认成功后，本地记录才会删除。继续吗？')) return;
@@ -554,6 +653,10 @@ class OptionsManager {
   }
 
   async exportData() {
+    if (isMergedView(this.activeSite)) {
+      this.showToast('合并视图不支持导出，请切换到具体站点后操作', 'error');
+      return;
+    }
     try {
       const videos = this.allVideos;
       const blob = new Blob([JSON.stringify(videos, null, 2)], { type: 'application/json' });
@@ -571,6 +674,10 @@ class OptionsManager {
   }
 
   async importData() {
+    if (isMergedView(this.activeSite)) {
+      this.showToast('合并视图不支持导入，请切换到具体站点后操作', 'error');
+      return;
+    }
     const file = this.importFileEl.files[0];
     if (!file) {
       this.showToast('请选择文件', 'error');
@@ -601,6 +708,10 @@ class OptionsManager {
   }
 
   async clearData() {
+    if (isMergedView(this.activeSite)) {
+      this.showToast('合并视图不支持清空，请切换到具体站点后操作', 'error');
+      return;
+    }
     const siteLabel = getSiteLabel(this.activeSite);
     if (!confirm(`确定要清空 ${siteLabel} 的所有收藏数据吗？此操作不可恢复！`)) return;
     if (!confirm(`再次确认：${siteLabel} 数据将被永久删除！`)) return;

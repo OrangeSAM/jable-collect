@@ -1,4 +1,5 @@
 importScripts('missav-shared.js');
+importScripts('shared-utils.js');
 
 const Missav = globalThis.MissavShared;
 const DEFAULT_ACTION_TITLE = 'Jable Collect';
@@ -531,6 +532,16 @@ async function getAllVideos(site = DEFAULT_SITE) {
   return readAllFromStore(database, getStoreName(site));
 }
 
+// 跨站合并视图：同番号合并为一条记录，sources 标注来源站点
+async function getAllVideosMerged() {
+  const database = await initDB();
+  const [jableVideos, missavVideos] = await Promise.all([
+    readAllFromStore(database, JABLE_STORE_NAME),
+    readAllFromStore(database, MISSAV_STORE_NAME)
+  ]);
+  return SharedUtils.mergeCrossSiteVideos(jableVideos, missavVideos);
+}
+
 async function getVideoCount(site = DEFAULT_SITE) {
   const database = await initDB();
   return countFromStore(database, getStoreName(site));
@@ -1010,7 +1021,9 @@ async function handleMessage(request, sender, sendResponse) {
       }
 
       case 'getAllVideos': {
-        const videos = await getAllVideos(request.site);
+        const videos = request.site === 'all'
+          ? await getAllVideosMerged()
+          : await getAllVideos(request.site);
         sendResponse({ success: true, videos });
         break;
       }
