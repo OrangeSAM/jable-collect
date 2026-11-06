@@ -1,0 +1,11 @@
+{
+  "name": "jable-collect",
+  "version": "1.0.1",
+  "private": true,
+  "description": "Jable.tv + MissAV 收藏管理 Chrome 插件",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "pack": "bash pack.sh"
+  },
+  "license": "MIT"
+}
