@@ -57,48 +57,9 @@ chrome.storage.local.get(['lastSyncStatus', 'lastSyncBadgeAcknowledgedAt'])
   })
   .catch(() => {});
 
-// ========== Amplitude 统计 ==========
-const AMPLITUDE_API_KEY = 'd9a3d2b41c190251a9149f056e2e2353';
-
-async function getDeviceId() {
-  const result = await chrome.storage.local.get('amplitude_device_id');
-  if (result.amplitude_device_id) return result.amplitude_device_id;
-  const id = crypto.randomUUID();
-  await chrome.storage.local.set({ amplitude_device_id: id });
-  return id;
-}
-
-async function trackEvent(eventName, properties = {}) {
-  try {
-    const telemetrySettings = await chrome.storage.local.get('telemetry_enabled');
-    if (telemetrySettings.telemetry_enabled !== true) return;
-
-    const safeProperties = {};
-    Object.entries(properties).forEach(([key, value]) => {
-      if (typeof value === 'number' || typeof value === 'boolean') {
-        safeProperties[key] = value;
-      } else if (['site', 'page_type', 'source', 'error_category'].includes(key) && typeof value === 'string') {
-        safeProperties[key] = value.slice(0, 64);
-      }
-    });
-
-    const deviceId = await getDeviceId();
-    await fetch('https://api2.amplitude.com/2/httpapi', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        api_key: AMPLITUDE_API_KEY,
-        events: [{
-          device_id: deviceId,
-          event_type: eventName,
-          event_properties: safeProperties,
-          platform: 'Chrome Extension',
-        }]
-      })
-    });
-  } catch (e) {
-  }
-}
+// ========== 统计上报已移除 ==========
+// 曾硬编码 Amplitude API Key 并从扩展源码直接上报，存在密钥泄露与伪造事件风险。
+// 数据全部保留在本地 IndexedDB，扩展不向任何服务器发送用户数据。
 
 const DB_NAME = 'jable_collect';
 const DB_VERSION = 5;
@@ -996,11 +957,6 @@ recoverMissavPendingOperations();
 
 chrome.runtime.onInstalled.addListener((details) => {
   initDB();
-  if (details.reason === 'install') {
-    trackEvent('extension_installed');
-  } else if (details.reason === 'update') {
-    trackEvent('extension_updated', { version: chrome.runtime.getManifest().version });
-  }
 });
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
@@ -1087,14 +1043,7 @@ async function handleMessage(request, sender, sendResponse) {
         const normalizedSite = normalizeSite(request.site);
         const syncedCount = await saveVideos(request.videos, request.pageType, normalizedSite);
         const newCount = await getVideoCount(normalizedSite);
-        trackEvent('sync_completed', { site: normalizedSite, synced_count: syncedCount, total_count: newCount });
         sendResponse({ success: true, count: syncedCount, totalCount: newCount });
-        break;
-      }
-
-      case 'trackEvent': {
-        trackEvent(request.eventName, request.properties || {});
-        sendResponse({ success: true });
         break;
       }
 
