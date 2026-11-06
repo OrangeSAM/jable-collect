@@ -547,6 +547,20 @@ async function getVideoCount(site = DEFAULT_SITE) {
   return countFromStore(database, getStoreName(site));
 }
 
+// ========== 同步历史 ==========
+const SYNC_HISTORY_KEY = 'syncHistory';
+const SYNC_HISTORY_LIMIT = 20;
+
+async function appendSyncHistory(entry) {
+  try {
+    const result = await chrome.storage.local.get(SYNC_HISTORY_KEY);
+    const next = SharedUtils.appendSyncHistoryEntry(result[SYNC_HISTORY_KEY], entry, SYNC_HISTORY_LIMIT);
+    await chrome.storage.local.set({ [SYNC_HISTORY_KEY]: next });
+  } catch (error) {
+    console.warn('[background] 写入同步历史失败:', error);
+  }
+}
+
 // 增量同步用：返回本地已知的番号与规范化链接集合
 async function getKnownIdentities(site = DEFAULT_SITE) {
   const normalizedSite = normalizeSite(site);
@@ -1033,8 +1047,27 @@ async function handleMessage(request, sender, sendResponse) {
       }
 
       case 'replaceMissavFavorites': {
-        const count = await replaceMissavFavorites(request.videos || []);
-        sendResponse({ success: true, count, totalCount: count });
+        try {
+          const count = await replaceMissavFavorites(request.videos || []);
+          await appendSyncHistory({
+            state: 'success',
+            site: 'missav',
+            pageType: 'favorites',
+            count,
+            totalCount: count,
+            message: `全量对账完成，本地已与官网 ${count} 条一致`
+          });
+          sendResponse({ success: true, count, totalCount: count });
+        } catch (error) {
+          await appendSyncHistory({
+            state: 'error',
+            site: 'missav',
+            pageType: 'favorites',
+            count: 0,
+            message: error.message || '全量对账失败，本地数据已保留'
+          });
+          throw error;
+        }
         break;
       }
 
@@ -1078,9 +1111,28 @@ async function handleMessage(request, sender, sendResponse) {
 
       case 'syncFavorites': {
         const normalizedSite = normalizeSite(request.site);
-        const syncedCount = await saveVideos(request.videos, request.pageType, normalizedSite);
-        const newCount = await getVideoCount(normalizedSite);
-        sendResponse({ success: true, count: syncedCount, totalCount: newCount });
+        try {
+          const syncedCount = await saveVideos(request.videos, request.pageType, normalizedSite);
+          const newCount = await getVideoCount(normalizedSite);
+          await appendSyncHistory({
+            state: 'success',
+            site: normalizedSite,
+            pageType: normalizeJablePageType(request.pageType),
+            count: syncedCount,
+            totalCount: newCount,
+            message: `同步 ${syncedCount} 条`
+          });
+          sendResponse({ success: true, count: syncedCount, totalCount: newCount });
+        } catch (error) {
+          await appendSyncHistory({
+            state: 'error',
+            site: normalizedSite,
+            pageType: normalizeJablePageType(request.pageType),
+            count: 0,
+            message: error.message || '同步保存失败'
+          });
+          throw error;
+        }
         break;
       }
 

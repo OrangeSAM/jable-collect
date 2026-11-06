@@ -195,6 +195,7 @@ class PopupManager {
     this.openOptionsEl = document.getElementById('open-options');
     this.syncStatusEl = document.getElementById('sync-status');
     this.statusDotEl = document.getElementById('status-dot');
+    this.syncHistoryEl = document.getElementById('sync-history-list');
   }
 
   bindEvents() {
@@ -205,6 +206,9 @@ class PopupManager {
         this.lastSyncStatus = changes.lastSyncStatus.newValue || null;
         this.renderLastSyncStatus(this.lastSyncStatus);
         this.loadStats();
+      }
+      if (areaName === 'local' && changes.syncHistory) {
+        this.renderSyncHistory(changes.syncHistory.newValue || []);
       }
     });
   }
@@ -274,14 +278,53 @@ class PopupManager {
 
   async loadLastSyncStatus() {
     try {
-      const { lastSyncStatus } = await chrome.storage.local.get('lastSyncStatus');
+      const { lastSyncStatus, syncHistory } = await chrome.storage.local.get(['lastSyncStatus', 'syncHistory']);
       this.lastSyncStatus = lastSyncStatus || null;
       this.renderLastSyncStatus(this.lastSyncStatus);
+      this.renderSyncHistory(syncHistory || []);
     } catch (error) {
       this.syncStatusEl.className = 'empty';
       this.syncStatusEl.textContent = '读取同步状态失败';
       this.statusDotEl.className = 'status-dot error';
     }
+  }
+
+  // 同步历史：展示最近 5 条（时间、站点、来源、结果）
+  renderSyncHistory(history) {
+    if (!this.syncHistoryEl) return;
+    const entries = (Array.isArray(history) ? history : []).slice(0, 5);
+    this.syncHistoryEl.replaceChildren();
+
+    if (!entries.length) {
+      return;
+    }
+
+    const stateMarks = { success: '✓', error: '!', running: '…' };
+    entries.forEach((entry) => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px solid rgba(148,163,184,.14);font-size:12px;line-height:1.4;';
+
+      const mark = document.createElement('span');
+      mark.style.cssText = `flex:0 0 auto;width:16px;text-align:center;font-weight:700;color:${
+        entry.state === 'success' ? '#22c55e' : entry.state === 'error' ? '#ef4444' : '#f59e0b'
+      };`;
+      mark.textContent = stateMarks[entry.state] || '·';
+
+      const main = document.createElement('span');
+      main.style.cssText = 'flex:1 1 auto;color:#e2e8f0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+      const siteLabel = getSiteLabel(entry.site);
+      const sourceLabel = getSourceLabel(entry.pageType);
+      main.textContent = entry.message
+        ? `${siteLabel} · ${entry.message}`
+        : `${siteLabel}${sourceLabel}同步 ${entry.count ?? 0} 条`;
+
+      const time = document.createElement('span');
+      time.style.cssText = 'flex:0 0 auto;color:#94a3b8;font-size:11px;';
+      time.textContent = formatSyncTime(entry.recordedAt || entry.completedAt);
+
+      row.append(mark, main, time);
+      this.syncHistoryEl.appendChild(row);
+    });
   }
 
   renderLastSyncStatus(status) {

@@ -189,13 +189,21 @@
     };
   }
 
+  // 同步历史：新条目插到头部，超限截断，返回新数组（不修改入参）
+  function appendSyncHistoryEntry(history, entry, limit = 20) {
+    const base = Array.isArray(history) ? history : [];
+    const record = { ...entry, recordedAt: entry.recordedAt || Date.now() };
+    return [record, ...base].slice(0, limit);
+  }
+
   const api = {
     escapeHtml,
     sanitizeImportedVideos,
     sanitizeVideoRecord,
     mergeCrossSiteVideos,
     pickLongest,
-    scanIncremental
+    scanIncremental,
+    appendSyncHistoryEntry
   };
   root.SharedUtils = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

@@ -206,3 +206,26 @@ test('scanIncremental 空页不打断连续已见计数但也不累计', async (
   assert.deepEqual(fetched, [1, 2]);
   assert.equal(result.stoppedEarly, true);
 });
+
+test('appendSyncHistoryEntry 新条目置顶、超限截断、不改入参', () => {
+  const first = Utils.appendSyncHistoryEntry([], { state: 'success', count: 1 });
+  assert.equal(first.length, 1);
+  assert.equal(first[0].count, 1);
+  assert.ok(first[0].recordedAt > 0);
+
+  const second = Utils.appendSyncHistoryEntry(first, { state: 'success', count: 2 });
+  assert.equal(second.length, 2);
+  assert.equal(second[0].count, 2);
+  assert.equal(first.length, 1, '入参不应被修改');
+
+  const seeded = Array.from({ length: 20 }, (_, i) => ({ state: 'success', count: i }));
+  const overflow = Utils.appendSyncHistoryEntry(seeded, { state: 'success', count: 99 }, 20);
+  assert.equal(overflow.length, 20);
+  assert.equal(overflow[0].count, 99);
+  assert.equal(overflow[19].count, 18);
+});
+
+test('appendSyncHistoryEntry 容忍非数组历史输入', () => {
+  const result = Utils.appendSyncHistoryEntry(null, { state: 'success', count: 1 });
+  assert.equal(result.length, 1);
+});
