@@ -279,7 +279,6 @@ fetchAllMissavFavorites()
 | `saveVideoSource` | `saveVideoSource(video, pageType, site)` | 详情页/单条写入 |
 | `deleteVideo` | `deleteVideo(url, site)` | 删除单条记录（MissAV 身份） |
 | `clearAllVideos` | `clearAllVideos(site)` | 清空整个 store |
-| `trackEvent` | `trackEvent(eventName, props)` | 上报 Amplitude 事件 |
 
 **saveVideos 合并逻辑：**
 ```
