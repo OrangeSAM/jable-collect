@@ -92,3 +92,14 @@ test('reserves front order slots for newly saved MissAV videos', () => {
   assert.equal(Shared.getFrontOrderStart([], 2), 1);
   assert.equal(Shared.getFrontOrderStart([1, 2, 3], 0), null);
 });
+
+// 2026-11-08 凌晨从 missav.ws/saved 实际抓取的链接样本，固化真实格式防止回归
+test('真实抓取样本：dm 路径与 FC2 系列番号提取', () => {
+  assert.equal(Shared.extractMissavVideoId('https://missav.ws/dm13/oreco-275'), 'ORECO-275');
+  assert.equal(Shared.extractMissavVideoId('https://missav.ws/dm31/fc2-ppv-1159501'), 'FC2-PPV-1159501');
+  assert.equal(Shared.extractMissavVideoId('https://missav.ws/fc2-ppv-1161878'), 'FC2-PPV-1161878');
+  assert.equal(Shared.extractMissavVideoId('https://missav.ws/cn/dm13/oreco-275'), 'ORECO-275');
+
+  assert.equal(Shared.normalizeMissavUrl('https://missav.ws/dm13/oreco-275'), 'https://missav.ws/dm13/oreco-275');
+  assert.equal(Shared.normalizeMissavUrl('https://missav.ws/cn/dm13/oreco-275'), 'https://missav.ws/cn/dm13/oreco-275');
+});
